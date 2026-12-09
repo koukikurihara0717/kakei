@@ -9,7 +9,7 @@
      TOKEN           : アプリと合わせる合言葉（好きな文字列）
      GEMINI_API_KEY  : Google AI Studio で発行したキー
      DISCORD_URL     : 家計用チャンネルの Webhook URL
-     GEMINI_MODEL    : （任意）使うモデル名。空なら gemini-flash-latest
+     GEMINI_MODEL    : （任意）使うモデル名。空なら gemini-flash-lite-latest
    ========================================================= */
 
 const SHEET_ID = '1c22AFYeIQPMUHI9gzDRH6NyySMH--wM9bRsOJeuK6bs';
@@ -384,7 +384,9 @@ function assetPrompt(hint) {
 function gemini(prompt, mime, data) {
   const key = props().getProperty('GEMINI_API_KEY');
   if (!key) throw new Error('GASにGEMINI_API_KEYが設定されていません');
-  const models = [props().getProperty('GEMINI_MODEL') || 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash'];
+  // 速さ重視：lite（約1〜3秒）→ 読めなければ通常版（数十秒かかることがある）
+  const first = props().getProperty('GEMINI_MODEL') || 'gemini-flash-lite-latest';
+  const models = [first, 'gemini-3.5-flash-lite', 'gemini-flash-latest'].filter((m, i, a) => a.indexOf(m) === i);
   const body = {
     contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: data } }] }],
     generationConfig: { responseMimeType: 'application/json' }
@@ -399,11 +401,16 @@ function gemini(prompt, mime, data) {
     if (code === 200) {
       const j = JSON.parse(txt);
       const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
-      const t = parts.map(p => p.text || '').join('').replace(/^```json|```$/g, '').trim();
-      try { return JSON.parse(t); } catch (e) { last = '読み取り結果を解析できませんでした'; continue; }
+      const t = parts.filter(p => !p.thought).map(p => p.text || '').join('').replace(/```json|```/g, '').trim();
+      const mm = t.match(/\{[\s\S]*\}/);
+      try { const j = JSON.parse(mm ? mm[0] : t); if (j && (j.items || j.value != null)) return j; last = '読み取り結果が空でした'; }
+      catch (e) { last = '読み取り結果を解析できませんでした'; }
+      Logger.log(models[i] + ' 解析失敗: ' + t.slice(0, 200));
+      continue;
     }
     last = 'Gemini ' + code + ': ' + txt.slice(0, 200);
-    if (code === 400 || code === 401 || code === 403) break; // キーの問題は他のモデルでも同じ
+    Logger.log(models[i] + ' → ' + code + ' ' + txt.slice(0, 200));
+    if (code === 401 || code === 403) break; // キーの問題は他のモデルでも同じ
   }
   throw new Error(last || '読み取りに失敗しました');
 }
