@@ -1,6 +1,6 @@
 // 資産管理 Service Worker（オフライン起動・更新）
 // 配達トラッカーと同じGitHub Pagesに置いてもぶつからないよう、キャッシュ名は必ず「kk-」で始め、消すのも「kk-」だけ
-const VERSION = 'kk-v1.0.0';
+const VERSION = 'kk-v1.0.1';
 const LIBS = ['https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js'];
 const CORE = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 

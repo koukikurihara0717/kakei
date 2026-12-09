@@ -74,15 +74,30 @@ const API = {
     const map = { local: ['bad', '未接続'], run: ['warn', '読み込み中…'], ok: ['ok', 'シート同期済'], err: ['bad', '接続エラー'], off: ['bad', 'オフライン'], wait: ['warn', '送信待ち'] };
     const v = this.on() ? (map[this.state] || map.ok) : map.local; p.className = 'pill ' + v[0]; p.querySelector('span').textContent = v[1];
   },
+  /* 通信が切れた・応答がないときは、時間を区切って自動でもう1回送る（読み取り系だけ） */
+  async send(url, opt, timeoutMs, retries) {
+    for (let i = 0; ; i++) {
+      const ac = new AbortController(), t = setTimeout(() => ac.abort(), timeoutMs);
+      try {
+        const r = await fetch(url, { ...opt, redirect: 'follow', signal: ac.signal });
+        clearTimeout(t); return await r.json();
+      } catch (e) {
+        clearTimeout(t);
+        if (i < retries) { await new Promise(res => setTimeout(res, 1500)); continue; }
+        throw new Error(e && e.name === 'AbortError' ? '応答がありませんでした。電波のよい所でもう一度試してください' : '通信が切れました。電波のよい所でもう一度試してください（Wi-Fiを切ると直ることがあります）');
+      }
+    }
+  },
   async get(params) {
     const u = new URL(D.gas.url);
     Object.entries({ ...params, token: D.gas.token || '' }).forEach(([k, v]) => u.searchParams.set(k, v));
-    const r = await fetch(u.toString(), { redirect: 'follow' }); const j = await r.json();
+    const j = await this.send(u.toString(), {}, 25000, 1);
     if (!j.ok) throw new Error(j.error || 'GASエラー'); return j;
   },
   async post(body) {
-    const r = await fetch(D.gas.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, token: D.gas.token || '' }) });
-    const j = await r.json(); if (!j.ok) throw new Error(j.error || 'GASエラー'); return j;
+    const read = body.action === 'scan';   // 読み取りは何度送っても記録が増えないので、自動で送り直す
+    const j = await this.send(D.gas.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, token: D.gas.token || '' }) }, read ? 90000 : 30000, read ? 1 : 0);
+    if (!j.ok) throw new Error(j.error || 'GASエラー'); return j;
   }
 };
 
@@ -425,6 +440,13 @@ document.addEventListener('click', async e => {
 
 /* ---------- 起動 ---------- */
 window.addEventListener('online', loadSummary);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadSummary(); });
+/* 長く眠ったあと・日付が変わったあとに開いたら、読み込み直して今日の画面にする */
+let hiddenAt = 0, openedDay = today();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (today() !== openedDay || (hiddenAt && Date.now() - hiddenAt > 30 * 60 * 1000)) { if (!draft) return location.reload(); }
+  loadSummary();
+});
+window.addEventListener('pageshow', e => { if (e.persisted && !draft) location.reload(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 render(); loadSummary();
