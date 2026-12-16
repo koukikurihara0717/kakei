@@ -45,8 +45,11 @@ const CATS = [
   { id: '交通費', g: '変動費', e: '🚃', c: '#0a84ff' },
   { id: '交際費', g: '変動費', e: '🍻', c: '#bf5af2' },
   { id: '自己投資', g: '変動費', e: '📚', c: '#ff375f' },
-  { id: 'その他', g: '変動費', e: '❓', c: '#5a5a60' }
+  { id: 'その他', g: '変動費', e: '❓', c: '#5a5a60' },
+  { id: 'せどり仕入れ', g: '事業', e: '📦', c: '#c8ff00' }
 ];
+const BIZ = 'せどり仕入れ'; // 生活の支出・収支には含めない（せどり利益で差し引き済み）
+const life = e => e.category !== BIZ;
 const CAT = Object.fromEntries(CATS.map(c => [c.id, c]));
 const FOOD = ['自炊', '手軽めし', 'ご褒美めし'];
 const TRANSFER = '資産への移動';
@@ -195,6 +198,7 @@ function expForm() {
   </div>
   <button class="btn g sm" data-act="addItem" style="margin-top:8px">＋ 品目を追加</button>
   <div class="setrow" style="margin-top:12px"><div class="grow"><b>人と一緒</b><span class="t">食事のカテゴリを「交際費」にします</span></div><label class="sw"><input type="checkbox" data-d="social" ${d.social ? 'checked' : ''}><span></span></label></div>
+  <div class="setrow"><div class="grow"><b>せどりの仕入れ</b><span class="t">全部の品目を「せどり仕入れ」にします（生活の支出には入りません）</span></div><label class="sw"><input type="checkbox" data-act="bizAll" ${d.items.length && d.items.every(it => it.category === BIZ) ? 'checked' : ''}><span></span></label></div>
   <div class="calc"><span>合計</span><b class="n" style="text-align:right" id="dTotal">${yen(total)}</b></div>
   <div class="btns" style="margin-top:14px">${d.isNew ? '' : '<button class="btn red" data-act="delReceipt">削除</button>'}<button class="btn" data-act="saveExp">保存する</button></div>`);
 }
@@ -280,7 +284,7 @@ function receiptRow(x) {
     <b class="n">${yen(x.sum)}</b></div>`;
 }
 function hbars(byCat, total) {
-  const arr = CATS.map(c => [c, byCat[c.id] || 0]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+  const arr = CATS.filter(c => c.id !== BIZ).map(c => [c, byCat[c.id] || 0]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
   if (!arr.length) return '<p class="empty">まだ記録がありません</p>';
   const mx = arr[0][1];
   return arr.map(([c, v]) => `<div class="hbar"><span class="nm">${c.e} ${c.id}</span><div class="tr"><div style="width:${v / mx * 100}%;background:${c.c}"></div></div><span class="v n">${yen(v)}</span></div>`).join('') + `<p class="hist">合計 ${yen(total)}</p>`;
@@ -295,18 +299,18 @@ function viewHome() {
   <div class="card hero"><div class="lbl">今日の支出 ・ ${dLabel(SUM.date)}</div>
     <div class="big n" style="color:var(--acc)">${yen(t.total)}</div>
     <div class="grid2"><div class="st"><span>今日の収入</span><b class="n inc">${yen(t.income.total)}</b></div><div class="st"><span>今日の収支</span><b class="n ${bal >= 0 ? 'inc' : 'exp'}">${sgn(bal)}</b></div></div>
-    <p class="hist">配達 ${yen(t.income.delivery)} ・ せどり利益 ${yen(t.income.sedori)}</p></div>
+    <p class="hist">配達 ${yen(t.income.delivery)} ・ せどり利益 ${yen(t.income.sedori)}${t.biz ? ` ・ 📦 仕入れ ${yen(t.biz)}（支出外）` : ''}</p></div>
   <div class="btns"><button class="btn sm" data-act="cam">📷 レシート</button><button class="btn g sm" data-act="shot">🖼 スクショ</button><button class="btn g sm" data-act="manual">✏️ 手で入力</button></div>
   <div class="card"><h3>今日の記録<span class="t">${rs.length}件</span></h3>${rs.length ? rs.map(receiptRow).join('') : '<p class="empty">まだありません。買い物をしたらレシートを撮りましょう</p>'}</div>
   <div class="card"><h3>今月 ・ ${+m.ym.slice(5, 7)}月</h3>
     <div class="grid3"><div class="kpi"><span>収入</span><b class="n inc">${yen(m.income.total)}</b></div><div class="kpi"><span>支出</span><b class="n exp">${yen(m.total)}</b></div><div class="kpi"><span>収支</span><b class="n ${mbal >= 0 ? 'inc' : 'exp'}">${sgn(mbal)}</b></div></div>
     ${m.transferTotal ? `<p class="hist">資産への移動 ${yen(m.transferTotal)}（支出には含めていません）</p>` : ''}
-    <div style="margin-top:12px">${hbars(m.byCat, m.total)}</div></div>`;
+    <div style="margin-top:12px">${hbars(m.byCat, m.total)}</div>${m.biz ? `<p class="hist">📦 せどり仕入れ ${yen(m.biz)}（生活の支出・収支には含めていません。売れたら利益として収入に入ります）</p>` : ''}</div>`;
 }
 
 function viewList() {
   const M = MON[mon];
-  const nav = `<div class="datenav"><button class="ib" data-act="mon" data-v="-1">‹</button><div class="d">${mon.slice(0, 4)}年${+mon.slice(5, 7)}月<small>${M ? '支出 ' + yen(M.expenses.reduce((s, e) => s + e.amount, 0)) : ''}</small></div><button class="ib" data-act="mon" data-v="1">›</button></div>
+  const nav = `<div class="datenav"><button class="ib" data-act="mon" data-v="-1">‹</button><div class="d">${mon.slice(0, 4)}年${+mon.slice(5, 7)}月<small>${M ? '支出 ' + yen(M.expenses.filter(life).reduce((s, e) => s + e.amount, 0)) + (M.expenses.some(e => !life(e)) ? ' ・ 📦 仕入れ ' + yen(M.expenses.filter(e => !life(e)).reduce((s, e) => s + e.amount, 0)) : '') : ''}</small></div><button class="ib" data-act="mon" data-v="1">›</button></div>
   <div class="seg">${[['day', '日付順'], ['cat', 'カテゴリ別']].map(([k, l]) => `<button class="${listSeg === k ? 'on' : ''}" data-act="seg" data-v="${k}">${l}</button>`).join('')}</div>`;
   if (!M) return nav + '<div class="spin"></div>';
   if (!M.expenses.length) return nav + '<p class="empty">この月の記録はありません</p>';
@@ -316,7 +320,7 @@ function viewList() {
   }
   const days = [...new Set(M.expenses.map(e => e.date))].sort().reverse();
   return nav + days.map(d => { const r = M.expenses.filter(e => e.date === d); const rs = groupReceipts(r);
-    return `<div class="dayh"><span>${dLabel(d)}</span><span class="n">${yen(r.reduce((s, e) => s + e.amount, 0))}</span></div><div class="card" style="margin-top:0;padding:4px 16px">${rs.map(receiptRow).join('')}</div>`; }).join('');
+    return `<div class="dayh"><span>${dLabel(d)}</span><span class="n">${yen(r.filter(life).reduce((s, e) => s + e.amount, 0))}</span></div><div class="card" style="margin-top:0;padding:4px 16px">${rs.map(receiptRow).join('')}</div>`; }).join('');
 }
 
 function viewAsset() {
@@ -345,14 +349,14 @@ function viewAna() {
   const M = MON[mon];
   const nav = `<div class="datenav"><button class="ib" data-act="mon" data-v="-1">‹</button><div class="d">${mon.slice(0, 4)}年${+mon.slice(5, 7)}月</div><button class="ib" data-act="mon" data-v="1">›</button></div>`;
   if (!M) return nav + '<div class="spin"></div>';
-  const tot = M.expenses.reduce((s, e) => s + e.amount, 0), inc = M.income.total;
+  const tot = M.expenses.filter(life).reduce((s, e) => s + e.amount, 0), inc = M.income.total, biz = M.expenses.filter(e => !life(e)).reduce((s, e) => s + e.amount, 0);
   const by = {}; M.expenses.forEach(e => by[e.category] = (by[e.category] || 0) + e.amount);
   const grp = {}; M.expenses.forEach(e => { const g = CAT[e.category]?.g || '変動費'; grp[g] = (grp[g] || 0) + e.amount; });
-  const st = {}; M.expenses.filter(e => e.source !== '固定費').forEach(e => { const k = e.store || '店名なし'; st[k] = (st[k] || 0) + e.amount; });
+  const st = {}; M.expenses.filter(e => e.source !== '固定費' && life(e)).forEach(e => { const k = e.store || '店名なし'; st[k] = (st[k] || 0) + e.amount; });
   const stores = Object.entries(st).sort((a, b) => b[1] - a[1]).slice(0, 5);
   return nav + `<div class="card hero"><div class="lbl">貯金の増減（収入−支出）</div><div class="big n ${inc - tot >= 0 ? 'inc' : 'exp'}">${sgn(inc - tot)}</div>
     <div class="grid3"><div class="kpi"><span>食費</span><b class="n">${yen(grp['食費'] || 0)}</b></div><div class="kpi"><span>固定費</span><b class="n">${yen(grp['固定費'] || 0)}</b></div><div class="kpi"><span>変動費</span><b class="n">${yen(grp['変動費'] || 0)}</b></div></div>
-    <p class="hist">🤖 AI・ツール代 ${yen(by['AI・ツール代'] || 0)}（事業の経費に使えます）</p></div>
+    <p class="hist">🤖 AI・ツール代 ${yen(by['AI・ツール代'] || 0)}（事業の経費に使えます）${biz ? `<br>📦 せどり仕入れ ${yen(biz)}（収支には含めていません）` : ''}</p></div>
   <div class="card"><h3>カテゴリの割合</h3>${tot ? '<div class="chartbox"><canvas id="cPie"></canvas></div>' : '<p class="empty">記録がありません</p>'}</div>
   <div class="card"><h3>日ごとの支出</h3><div class="chartbox"><canvas id="cDay"></canvas></div></div>
   <div class="card"><h3>よく使ったお店</h3>${stores.length ? stores.map(([k, v]) => `<div class="hbar"><span class="nm">${esc(k)}</span><div class="tr"><div style="width:${v / stores[0][1] * 100}%"></div></div><span class="v n">${yen(v)}</span></div>`).join('') : '<p class="empty">記録がありません</p>'}</div>`;
@@ -361,10 +365,10 @@ function drawCharts() {
   const M = MON[mon]; if (!M || !window.Chart) return;
   Chart.defaults.color = '#8e8e93'; Chart.defaults.font.family = 'Inter, "Noto Sans JP", sans-serif';
   const by = {}; M.expenses.forEach(e => by[e.category] = (by[e.category] || 0) + e.amount);
-  const arr = CATS.filter(c => by[c.id] > 0).sort((a, b) => by[b.id] - by[a.id]);
+  const arr = CATS.filter(c => c.id !== BIZ && by[c.id] > 0).sort((a, b) => by[b.id] - by[a.id]);
   if ($('#cPie') && arr.length) charts.push(new Chart($('#cPie'), { type: 'doughnut', data: { labels: arr.map(c => c.id), datasets: [{ data: arr.map(c => by[c.id]), backgroundColor: arr.map(c => c.c), borderWidth: 0 }] }, options: { maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'right', labels: { color: '#f5f5f7', boxWidth: 10, font: { size: 12 } } }, tooltip: { callbacks: { label: x => `${x.label} ${yen(x.raw)}` } } } } }));
   const last = new Date(+mon.slice(0, 4), +mon.slice(5, 7), 0).getDate(); const lab = [], val = [];
-  for (let i = 1; i <= last; i++) { const k = mon + '-' + pad(i); lab.push(i); val.push(M.expenses.filter(e => e.date === k).reduce((s, e) => s + e.amount, 0)); }
+  for (let i = 1; i <= last; i++) { const k = mon + '-' + pad(i); lab.push(i); val.push(M.expenses.filter(e => e.date === k && life(e)).reduce((s, e) => s + e.amount, 0)); }
   if ($('#cDay')) charts.push(new Chart($('#cDay'), { type: 'bar', data: { labels: lab, datasets: [{ data: val, backgroundColor: '#FFD60A', borderRadius: 4 }] }, options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: x => yen(x.raw) } } }, scales: { x: { grid: { display: false } }, y: { grid: { color: '#1d1d20' }, ticks: { callback: v => v >= 10000 ? v / 10000 + '万' : v } } } } }));
 }
 
@@ -404,6 +408,7 @@ document.addEventListener('click', async e => {
     case 'shot': return pick('receipt', false);
     case 'manual': return manualForm();
     case 'editR': return editReceipt(v);
+    case 'bizAll': { readDraft(); const on = el.checked; draft.items.forEach(it => { if (on) { if (it.category !== BIZ) it.prevCat = it.category; it.category = BIZ; } else it.category = it.prevCat || 'その他'; }); return expForm(); }
     case 'addItem': readDraft(); draft.items.push({ name: '', amount: 0, category: draft.items[draft.items.length - 1]?.category || 'その他' }); return expForm();
     case 'delItem': readDraft(); draft.items.splice(+el.dataset.i, 1); if (!draft.items.length) draft.items.push({ name: '', amount: 0, category: 'その他' }); return expForm();
     case 'saveExp': {

@@ -28,8 +28,11 @@ const CATS = [
   { id: '交通費', g: '変動費', e: '🚃' },
   { id: '交際費', g: '変動費', e: '🍻' },
   { id: '自己投資', g: '変動費', e: '📚' },
-  { id: 'その他', g: '変動費', e: '❓' }
+  { id: 'その他', g: '変動費', e: '❓' },
+  { id: 'せどり仕入れ', g: '事業', e: '📦' }
 ];
+const BIZ = 'せどり仕入れ'; // 支出には記録するが、生活の支出・収支には含めない（せどり利益で差し引き済みのため）
+const life = e => e.category !== BIZ;
 const CAT_IDS = CATS.map(c => c.id);
 const FOOD = ['自炊', '手軽めし', 'ご褒美めし'];
 const TRANSFER = '資産への移動';
@@ -311,14 +314,14 @@ function summary(date) {
   const todayRows = exp.filter(e => e.date === date);
   const monthRows = exp.filter(e => e.date.indexOf(ym) === 0);
   const byCat = {}; const days = {};
-  monthRows.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + e.amount; days[e.date] = (days[e.date] || 0) + e.amount; });
+  monthRows.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + e.amount; if (life(e)) days[e.date] = (days[e.date] || 0) + e.amount; });
   const tr = readTransfers().filter(t => t.date.indexOf(ym) === 0);
   const assets = latestAssets(); const btc = btcInfo();
   const total = ASSET_TYPES.reduce((s, t) => s + (assets[t] ? assets[t].value : 0), 0) + btc.value;
   return {
     ok: true, date: date, cats: CATS,
-    today: { expenses: todayRows, total: sum(todayRows), income: incomeFor(date) },
-    month: { ym: ym, total: sum(monthRows), byCat: byCat, days: days, income: incomeFor(ym), transfers: tr, transferTotal: tr.reduce((s, t) => s + t.amount, 0) },
+    today: { expenses: todayRows, total: sum(todayRows.filter(life)), biz: sum(todayRows.filter(e => !life(e))), income: incomeFor(date) },
+    month: { ym: ym, total: sum(monthRows.filter(life)), biz: sum(monthRows.filter(e => !life(e))), byCat: byCat, days: days, income: incomeFor(ym), transfers: tr, transferTotal: tr.reduce((s, t) => s + t.amount, 0) },
     assets: { items: assets, btc: btc, total: total }
   };
 }
@@ -363,6 +366,7 @@ function receiptPrompt() {
     '- 自己投資＝本、映画、講座、学習ツール',
     '- AI・ツール代＝ClaudeやChatGPTなどAIやソフトの課金',
     '- 生活固定費＝家賃、電気・ガス・水道、通信費、サブスク',
+    '- せどり仕入れ＝転売用に仕入れた商品。レシートからは判断しにくいので、明らかな場合（買取店・リサイクルショップでの中古ブランド品・家電の購入など）以外は使わない',
     '- どれにも当てはまらないものは その他',
     '- 1枚のレシートでも品目ごとにカテゴリを分ける（コンビニのおにぎりは手軽めし、ジュースは嗜好品）',
     '- 外税表示の場合は各品目に税を含めた金額にする。値引きは該当品目から引くか、マイナスの品目にする',
@@ -450,10 +454,11 @@ function dailyReport() {
   lines.push('・配達 ' + yen(inc.delivery) + '　・せどり利益 ' + yen(inc.sedori));
   lines.push('');
   lines.push('📈 **今日の収支　' + signed(inc.total - S.today.total) + '**');
+  if (S.today.biz) lines.push('📦 せどり仕入れ ' + yen(S.today.biz) + '（生活の支出・収支には含めていません）');
   lines.push('');
   // 今月トップ3（カテゴリ内でいちばん使った店も）
   const monthExp = readExp().filter(e => e.date.indexOf(ym) === 0);
-  const top = Object.keys(S.month.byCat).map(k => [k, S.month.byCat[k]]).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const top = Object.keys(S.month.byCat).filter(k => k !== BIZ).map(k => [k, S.month.byCat[k]]).sort((a, b) => b[1] - a[1]).slice(0, 3);
   if (top.length) {
     lines.push('🔥 **今月の支出トップ3**');
     top.forEach((t, i) => {
@@ -465,6 +470,7 @@ function dailyReport() {
     lines.push('');
   }
   lines.push('🗓 **今月**　収入 ' + yen(S.month.income.total) + '　支出 ' + yen(S.month.total) + '　収支 ' + signed(S.month.income.total - S.month.total));
+  if (S.month.biz) lines.push('　📦 せどり仕入れ ' + yen(S.month.biz) + '（売れたら利益として収入に入ります）');
   if (S.month.transferTotal) lines.push('　資産への移動 ' + yen(S.month.transferTotal) + '（支出には含めていません）');
   // BTC
   const b = S.assets.btc;
@@ -486,7 +492,7 @@ function dailyReport() {
 /* 月末：カテゴリの円グラフ・日ごとの支出・総資産 */
 function monthlyEmbed(ym) {
   const S = summary(today());
-  const cats = CATS.map(c => [c.id, S.month.byCat[c.id] || 0]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+  const cats = CATS.filter(c => c.id !== BIZ).map(c => [c.id, S.month.byCat[c.id] || 0]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
   const groups = {}; cats.forEach(c => { const g = catOf(c[0]).g; groups[g] = (groups[g] || 0) + c[1]; });
   const days = []; const vals = []; for (let i = 1; i <= lastDay(ym); i++) { const k = ym + '-' + ('0' + i).slice(-2); days.push(i); vals.push(S.month.days[k] || 0); }
   const prevTotal = n(props().getProperty('asset_' + prevYm(ym)));
@@ -494,7 +500,7 @@ function monthlyEmbed(ym) {
   const lines = [
     '収入 ' + yen(S.month.income.total) + '（配達 ' + yen(S.month.income.delivery) + '・せどり ' + yen(S.month.income.sedori) + '）',
     '支出 ' + yen(S.month.total) + '　→ 貯金の増減 **' + signed(S.month.income.total - S.month.total) + '**',
-    '資産への移動 ' + yen(S.month.transferTotal),
+    '資産への移動 ' + yen(S.month.transferTotal) + '　📦 せどり仕入れ ' + yen(S.month.biz),
     '',
     Object.keys(groups).map(g => g + ' ' + yen(groups[g])).join('　'),
     '🤖 AI・ツール代 ' + yen(S.month.byCat['AI・ツール代'] || 0) + '（事業の経費に使えます）',
