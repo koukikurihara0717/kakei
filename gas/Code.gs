@@ -2,7 +2,7 @@
    資産管理（家計）GAS  Code.gs
    - 「資産管理シート」（旧：収入トラッカー）に外から書き込む、独立したプロジェクト
    - 配達トラッカー・せどり管理のGASには一切さわらない
-   - 役割：レシート/スクショの読み取り（Gemini）、支出・資産の記録、
+   - 役割：レシート/スクショの読み取り（Gemini）、支出・資産・収入（GARAGE・チップなど）の記録、
            毎日23時のDiscord報告、固定費の自動記録、BTCの評価額
    ---------------------------------------------------------
    スクリプト プロパティ（プロジェクトの設定 → スクリプト プロパティ）
@@ -42,8 +42,11 @@ const SH = {
   exp: { name: '支出', head: ['ID', '日付', '時刻', '店名', '品目', '金額', 'カテゴリ', '区分', '記録元', 'レシートID', 'メモ', '登録日時'] },
   fixed: { name: '固定費', head: ['名前', '金額', '引き落とし日', 'カテゴリ', '有効'] },
   asset: { name: '資産', head: ['日付', '種類', '数量', '評価額', 'メモ', '登録日時'] },
-  tr: { name: '資産への移動', head: ['ID', '日付', '行き先', '金額', 'BTC数量', 'メモ', '登録日時'] }
+  tr: { name: '資産への移動', head: ['ID', '日付', '行き先', '金額', 'BTC数量', 'メモ', '登録日時'] },
+  inc: { name: '収入', head: ['ID', '日付', '項目', '金額', 'メモ', '登録日時'] }
 };
+// 収入タブの項目（配達アプリ以外の収入）。ここにない項目もアプリから自由に追加でき、一度使った項目は次から候補に出る
+const INCOME_TYPES = ['GARAGE', 'チップ', 'お手伝い'];
 
 /* ---------- 初回だけ実行：シート作成とトリガー登録 ---------- */
 function setup() {
@@ -77,6 +80,7 @@ function doGet(e) {
       case 'summary': return summary(q.date || today());
       case 'month': return monthData(q.ym || today().slice(0, 7));
       case 'fixed': return { ok: true, list: readFixed() };
+      case 'incomeTypes': return { ok: true, types: incomeTypes() };
       default: throw new Error('unknown action');
     }
   });
@@ -99,6 +103,8 @@ function doPost(e) {
         case 'addAsset': return addAsset(b);
         case 'addTransfer': return addTransfer(b);
         case 'deleteTransfer': return deleteWhere(SH.tr, 0, b.id);
+        case 'addIncome': return addIncome(b);
+        case 'deleteIncome': return deleteWhere(SH.inc, 0, b.id);
         case 'testReport': dailyReport(); return { ok: true };
         default: throw new Error('unknown action');
       }
@@ -290,7 +296,26 @@ function btcInfo() {
   return { qty: qty, cost: cost, price: price, value: Math.round(qty * price), chg: chg };
 }
 
-/* ---------- 収入（配達トラッカー・せどり管理のシートを読むだけ） ---------- */
+/* ---------- 収入（手入力：GARAGE・チップなど、配達アプリ以外） ---------- */
+function addIncome(b) {
+  const type = String(b.type || '').trim();
+  if (!type) throw new Error('項目を選んでください');
+  const amount = Math.round(n(b.amount));
+  if (!amount) throw new Error('金額を入れてください');
+  const id = b.id || ('I-' + uid());
+  deleteWhere(SH.inc, 0, id); // 同じIDの送り直し・編集は上書き
+  sheet(SH.inc).appendRow([id, fmtD(b.date) || today(), type, amount, b.memo || '', nowStr()]);
+  return { ok: true, id: id };
+}
+function readIncome() {
+  return rows(SH.inc).filter(r => r[0] !== '').map(r => ({ id: String(r[0]), date: fmtD(r[1]), type: String(r[2]), amount: n(r[3]), memo: String(r[4]) }));
+}
+function incomeTypes() {
+  const used = readIncome().map(x => x.type).filter(Boolean);
+  return INCOME_TYPES.concat(used).filter((t, i, a) => a.indexOf(t) === i);
+}
+
+/* ---------- 収入（配達トラッカー・せどり管理のシートを読む＋収入タブの手入力） ---------- */
 function colIdx(head, name) { return head.map(String).indexOf(name); }
 function incomeFor(prefix) { // prefix: 'YYYY-MM-DD' か 'YYYY-MM'
   const ss = book(); let delivery = 0, sedori = 0;
@@ -304,7 +329,9 @@ function incomeFor(prefix) { // prefix: 'YYYY-MM-DD' か 'YYYY-MM'
     const v = s.getDataRange().getValues(); const a = colIdx(v[0], '取引完了日'), b = colIdx(v[0], '利益');
     if (a >= 0 && b >= 0) v.slice(1).forEach(r => { if (fmtD(r[a]).indexOf(prefix) === 0) sedori += n(r[b]); });
   }
-  return { delivery: delivery, sedori: sedori, total: delivery + sedori };
+  let other = 0; const byType = {};
+  readIncome().forEach(x => { if (x.date.indexOf(prefix) === 0) { other += x.amount; byType[x.type] = (byType[x.type] || 0) + x.amount; } });
+  return { delivery: delivery, sedori: sedori, other: other, byType: byType, total: delivery + sedori + other };
 }
 
 /* ---------- アプリ用のまとめ ---------- */
@@ -321,12 +348,12 @@ function summary(date) {
   return {
     ok: true, date: date, cats: CATS,
     today: { expenses: todayRows, total: sum(todayRows.filter(life)), biz: sum(todayRows.filter(e => !life(e))), income: incomeFor(date) },
-    month: { ym: ym, total: sum(monthRows.filter(life)), biz: sum(monthRows.filter(e => !life(e))), byCat: byCat, days: days, income: incomeFor(ym), transfers: tr, transferTotal: tr.reduce((s, t) => s + t.amount, 0) },
+    month: { ym: ym, incomes: readIncome().filter(x => x.date.indexOf(ym) === 0), total: sum(monthRows.filter(life)), biz: sum(monthRows.filter(e => !life(e))), byCat: byCat, days: days, income: incomeFor(ym), transfers: tr, transferTotal: tr.reduce((s, t) => s + t.amount, 0) },
     assets: { items: assets, btc: btc, total: total }
   };
 }
 function monthData(ym) {
-  return { ok: true, ym: ym, expenses: readExp().filter(e => e.date.indexOf(ym) === 0), transfers: readTransfers().filter(t => t.date.indexOf(ym) === 0), income: incomeFor(ym) };
+  return { ok: true, ym: ym, expenses: readExp().filter(e => e.date.indexOf(ym) === 0), transfers: readTransfers().filter(t => t.date.indexOf(ym) === 0), incomes: readIncome().filter(x => x.date.indexOf(ym) === 0), income: incomeFor(ym), incomeTypes: incomeTypes() };
 }
 function sum(a) { return a.reduce((s, e) => s + e.amount, 0); }
 
@@ -451,7 +478,7 @@ function dailyReport() {
   // 今日の収入
   const inc = S.today.income;
   lines.push('💰 **今日の収入　' + yen(inc.total) + '**');
-  lines.push('・配達 ' + yen(inc.delivery) + '　・せどり利益 ' + yen(inc.sedori));
+  lines.push('・配達 ' + yen(inc.delivery) + '　・せどり利益 ' + yen(inc.sedori) + Object.keys(inc.byType).map(k => '　・' + k + ' ' + yen(inc.byType[k])).join(''));
   lines.push('');
   lines.push('📈 **今日の収支　' + signed(inc.total - S.today.total) + '**');
   if (S.today.biz) lines.push('📦 せどり仕入れ ' + yen(S.today.biz) + '（生活の支出・収支には含めていません）');
@@ -498,7 +525,7 @@ function monthlyEmbed(ym) {
   const prevTotal = n(props().getProperty('asset_' + prevYm(ym)));
   props().setProperty('asset_' + ym, String(S.assets.total));
   const lines = [
-    '収入 ' + yen(S.month.income.total) + '（配達 ' + yen(S.month.income.delivery) + '・せどり ' + yen(S.month.income.sedori) + '）',
+    '収入 ' + yen(S.month.income.total) + '（配達 ' + yen(S.month.income.delivery) + '・せどり ' + yen(S.month.income.sedori) + Object.keys(S.month.income.byType).map(k => '・' + k + ' ' + yen(S.month.income.byType[k])).join('') + '）',
     '支出 ' + yen(S.month.total) + '　→ 貯金の増減 **' + signed(S.month.income.total - S.month.total) + '**',
     '資産への移動 ' + yen(S.month.transferTotal) + '　📦 せどり仕入れ ' + yen(S.month.biz),
     '',

@@ -1,7 +1,7 @@
 /* =========================================================
    資産管理  app.js
    - 支出：レシート・スクショをGAS（Gemini）で読み取り → 確認して保存
-   - 収入：配達トラッカー・せどり管理のシートをGASが読む
+   - 収入：配達トラッカー・せどり管理のシートをGASが読む＋収入タブで手入力（GARAGE・チップなど）
    - 資産：メルペイ・NISA・iDeCo（スクショ）、BTC（買った量×今の価格）
    - データはすべて「資産管理シート」に保存。端末には直近の表示用キャッシュだけ
    ========================================================= */
@@ -67,6 +67,8 @@ let MON = {};                               // 月ごとの明細キャッシュ
 let FIXED = LS.get('kk.fixed', null);
 let tab = 'home', mon = today().slice(0, 7), listSeg = 'day', charts = [];
 let draft = null;                           // 確認中のレシート
+const INCOME_TYPES = ['GARAGE', 'チップ', 'お手伝い']; // 収入タブの最初の候補。新しい項目は入力すれば次から候補に出る
+let incTypes = LS.get('kk.incTypes', INCOME_TYPES);
 
 /* ---------- GAS ---------- */
 const API = {
@@ -124,7 +126,10 @@ async function write(body, okMsg) {
     else { toast('保存できませんでした：' + e.message, 4000); throw e; }
   }
   MON = {}; await loadSummary();
+  if (tab === 'list' || tab === 'ana' || tab === 'inc') { await loadMonth(mon); render(); }
 }
+/* シートで一度使った項目も候補に出す */
+function syncTypes() { const t = MON[mon]?.incomeTypes; if (t && t.length) { incTypes = t; LS.set('kk.incTypes', incTypes); } }
 
 async function loadSummary() {
   if (!API.on()) { API.pill('local'); render(); return; }
@@ -247,16 +252,32 @@ function btcForm(side) {
   $('#bQty').addEventListener('input', () => { $('#bQty').dataset.touched = 1; });
 }
 
+/* 収入の入力フォーム（新規・編集） */
+function incForm(x) {
+  x = x || { id: '', type: incTypes[0] || 'GARAGE', amount: '', date: today(), memo: '' };
+  const types = incTypes.indexOf(x.type) < 0 && x.type ? incTypes.concat(x.type) : incTypes;
+  sheet(`<h2>${x.id ? '収入を編集' : '収入を記録'}</h2>
+  <p class="sub" style="margin:0">配達アプリ（Uberなど）以外の収入を入れます。</p>
+  <label class="f">項目</label><div class="chips" id="iTypes">${types.map(t => `<span class="chip ${t === x.type ? 'on' : ''}" data-act="iType" data-v="${esc(t)}">${esc(t)}</span>`).join('')}<span class="chip" data-act="iNewType">＋ 新しい項目</span></div>
+  <input id="iType" value="${esc(x.type)}" placeholder="項目名（例：撮影の手伝い）" style="margin-top:8px">
+  <label class="f">金額</label><input class="amt n" id="iAmt" inputmode="numeric" value="${x.amount || ''}" placeholder="0">
+  <label class="f">日付</label><input type="date" id="iDate" value="${esc(x.date)}">
+  <label class="f">メモ（任意）</label><input id="iMemo" value="${esc(x.memo)}" placeholder="誰から・何の分など">
+  <div class="btns" style="margin-top:14px">${x.id ? `<button class="btn red" data-act="delInc" data-v="${esc(x.id)}">削除</button>` : ''}<button class="btn" data-act="saveInc" data-v="${esc(x.id)}">保存する</button></div>`);
+}
+function findInc(id) { return [...(SUM?.month?.incomes || []), ...Object.values(MON).flatMap(m => m.incomes || [])].find(x => x.id === id); }
+
 /* ---------- 画面 ---------- */
 const TABS = [
   ['home', 'ホーム', '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'],
   ['list', '支出', '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>'],
+  ['inc', '収入', '<path d="M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.5s2.2 3 5 3.5 5 1.6 5 3.5-2.2 3-5 3-5-1.1-5-3"/>'],
   ['asset', '資産', '<path d="M3 20h18M5 20V10M10 20V6M15 20v-8M20 20V4"/>'],
   ['ana', '分析', '<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6.5 6.5"/>'],
   ['set', '設定', '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>']
 ];
 function renderTabs() { $('#tabs').innerHTML = TABS.map(([k, l, p]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>${l}</button>`).join(''); }
-$('#tabs').addEventListener('click', async e => { const b = e.target.closest('[data-tab]'); if (!b) return; tab = b.dataset.tab; render(); scrollTo(0, 0); if (tab === 'list' || tab === 'ana') { await loadMonth(mon); render(); } });
+$('#tabs').addEventListener('click', async e => { const b = e.target.closest('[data-tab]'); if (!b) return; tab = b.dataset.tab; render(); scrollTo(0, 0); if (tab === 'list' || tab === 'ana' || tab === 'inc') { await loadMonth(mon); syncTypes(); render(); } });
 
 function render() {
   charts.forEach(c => c.destroy()); charts = [];
@@ -266,7 +287,7 @@ function render() {
   const v = $('#view');
   if (!API.on() && tab !== 'set') { v.innerHTML = `<div class="banner">スプレッドシート連携が未設定です。<a href="#" data-act="goSet">設定</a>で家計用GASのURLと合言葉を入れてください。</div>`; return; }
   if (!SUM && tab !== 'set') { v.innerHTML = `<div class="spin"></div><p class="empty">読み込み中…</p>`; return; }
-  v.innerHTML = ({ home: viewHome, list: viewList, asset: viewAsset, ana: viewAna, set: viewSet })[tab]();
+  v.innerHTML = ({ home: viewHome, list: viewList, inc: viewInc, asset: viewAsset, ana: viewAna, set: viewSet })[tab]();
   if (tab === 'ana') drawCharts();
 }
 
@@ -299,7 +320,7 @@ function viewHome() {
   <div class="card hero"><div class="lbl">今日の支出 ・ ${dLabel(SUM.date)}</div>
     <div class="big n" style="color:var(--acc)">${yen(t.total)}</div>
     <div class="grid2"><div class="st"><span>今日の収入</span><b class="n inc">${yen(t.income.total)}</b></div><div class="st"><span>今日の収支</span><b class="n ${bal >= 0 ? 'inc' : 'exp'}">${sgn(bal)}</b></div></div>
-    <p class="hist">配達 ${yen(t.income.delivery)} ・ せどり利益 ${yen(t.income.sedori)}${t.biz ? ` ・ 📦 仕入れ ${yen(t.biz)}（支出外）` : ''}</p></div>
+    <p class="hist">配達 ${yen(t.income.delivery)} ・ せどり利益 ${yen(t.income.sedori)}${t.income.other ? ` ・ その他 ${yen(t.income.other)}` : ''}${t.biz ? ` ・ 📦 仕入れ ${yen(t.biz)}（支出外）` : ''}</p></div>
   <div class="btns"><button class="btn sm" data-act="cam">📷 レシート</button><button class="btn g sm" data-act="shot">🖼 スクショ</button><button class="btn g sm" data-act="manual">✏️ 手で入力</button></div>
   <div class="card"><h3>今日の記録<span class="t">${rs.length}件</span></h3>${rs.length ? rs.map(receiptRow).join('') : '<p class="empty">まだありません。買い物をしたらレシートを撮りましょう</p>'}</div>
   <div class="card"><h3>今月 ・ ${+m.ym.slice(5, 7)}月</h3>
@@ -321,6 +342,21 @@ function viewList() {
   const days = [...new Set(M.expenses.map(e => e.date))].sort().reverse();
   return nav + days.map(d => { const r = M.expenses.filter(e => e.date === d); const rs = groupReceipts(r);
     return `<div class="dayh"><span>${dLabel(d)}</span><span class="n">${yen(r.filter(life).reduce((s, e) => s + e.amount, 0))}</span></div><div class="card" style="margin-top:0;padding:4px 16px">${rs.map(receiptRow).join('')}</div>`; }).join('');
+}
+
+function viewInc() {
+  const M = MON[mon];
+  const nav = `<div class="datenav"><button class="ib" data-act="mon" data-v="-1">‹</button><div class="d">${mon.slice(0, 4)}年${+mon.slice(5, 7)}月</div><button class="ib" data-act="mon" data-v="1">›</button></div>`;
+  if (!M) return nav + '<div class="spin"></div>';
+  const I = M.income, list = (M.incomes || []).slice().sort((a, b) => b.date.localeCompare(a.date));
+  const by = I.byType || {};
+  const types = Object.keys(by).sort((a, b) => by[b] - by[a]);
+  return nav + `<div class="card hero"><div class="lbl">今月の収入</div><div class="big n inc">${yen(I.total)}</div>
+    <div class="grid3"><div class="kpi"><span>配達</span><b class="n">${yen(I.delivery)}</b><small>配達トラッカー</small></div><div class="kpi"><span>せどり利益</span><b class="n">${yen(I.sedori)}</b><small>せどり管理</small></div><div class="kpi"><span>その他</span><b class="n">${yen(I.other || 0)}</b><small>このタブで入力</small></div></div></div>
+  <button class="btn full" data-act="addInc">＋ 収入を記録</button>
+  ${types.length ? `<div class="card"><h3>項目別</h3>${types.map(k => `<div class="hbar"><span class="nm">${esc(k)}</span><div class="tr"><div style="width:${by[k] / by[types[0]] * 100}%;background:var(--green)"></div></div><span class="v n">${yen(by[k])}</span></div>`).join('')}</div>` : ''}
+  <div class="card"><h3>記録<span class="t">${list.length}件</span></h3>${list.length ? list.map(x => `<div class="li" data-act="editInc" data-v="${esc(x.id)}"><div class="ic2">💴</div><div class="grow"><b>${esc(x.type)}</b><span class="t">${dLabel(x.date)}${x.memo ? ' ・ ' + esc(x.memo) : ''}</span></div><b class="n inc">${yen(x.amount)}</b></div>`).join('') : '<p class="empty">まだありません。GARAGEの給料やチップをもらったら記録しましょう</p>'}
+    <p class="hist">Uberなど配達アプリの売上は配達トラッカーから自動で入るので、ここには入れません。</p></div>`;
 }
 
 function viewAsset() {
@@ -388,7 +424,7 @@ function viewSet() {
       <button class="x" data-act="delFixed" data-v="${i}" style="flex:0" aria-label="削除">✕</button></div></div>`).join('')}
     ${FIXED ? `<div class="btns" style="margin-top:10px"><button class="btn g sm" data-act="addFixed">＋ 追加</button><button class="btn sm" data-act="saveFixed">保存</button></div>
     <p class="hist">31日など月末より後の日付は、その月の最終日に記録します。NISA・iDeCoの積立は「資産への移動」を選んでください。</p>` : ''}</div>
-  <div class="card"><h3>このアプリについて</h3><p class="sub" style="margin:0;line-height:1.7">レシートや残高のスクショはGASを通してGeminiで読み取り、画像は保存しません。記録は「資産管理シート」の 支出・固定費・資産・資産への移動 シートに入ります。</p></div>`;
+  <div class="card"><h3>このアプリについて</h3><p class="sub" style="margin:0;line-height:1.7">レシートや残高のスクショはGASを通してGeminiで読み取り、画像は保存しません。記録は「資産管理シート」の 支出・固定費・資産・資産への移動・収入 シートに入ります。</p></div>`;
 }
 
 /* ---------- 操作 ---------- */
@@ -419,7 +455,21 @@ document.addEventListener('click', async e => {
       return write({ action: 'addExpense', receiptId: d.receiptId, date: d.date, time: d.time, store: d.store.trim(), source: d.source, items }, `${yen(items.reduce((s, i) => s + i.amount, 0))} を記録しました`);
     }
     case 'delReceipt': { if (!confirm('この記録を削除しますか？')) return; const rid = draft.receiptId; closeSheet(); return write({ action: 'deleteReceipt', receiptId: rid }, '削除しました'); }
-    case 'mon': mon = addMonth(mon, +v); render(); await loadMonth(mon); return render();
+    case 'mon': mon = addMonth(mon, +v); render(); await loadMonth(mon); syncTypes(); return render();
+    case 'addInc': return incForm();
+    case 'editInc': { const x = findInc(v); return x ? incForm(x) : null; }
+    case 'iType': $$('#iTypes .chip').forEach(c => c.classList.toggle('on', c === el)); $('#iType').value = v; return;
+    case 'iNewType': $$('#iTypes .chip').forEach(c => c.classList.toggle('on', c === el)); $('#iType').value = ''; return $('#iType').focus();
+    case 'saveInc': {
+      const type = $('#iType').value.trim(), amount = num($('#iAmt').value);
+      if (!type) return toast('項目を入れてください');
+      if (!amount) return toast('金額を入れてください');
+      if (incTypes.indexOf(type) < 0) { incTypes = incTypes.concat(type); LS.set('kk.incTypes', incTypes); }
+      const body = { action: 'addIncome', id: v || ('I-' + uid()), type, amount, date: $('#iDate').value || today(), memo: $('#iMemo').value.trim() };
+      closeSheet();
+      return write(body, `${type} ${yen(amount)} を記録しました`);
+    }
+    case 'delInc': { if (!confirm('この収入を削除しますか？')) return; closeSheet(); return write({ action: 'deleteIncome', id: v }, '削除しました'); }
     case 'seg': listSeg = v; return render();
     case 'btc': return btcForm('buy');
     case 'btcSide': return btcForm(v);
